@@ -71,3 +71,19 @@ class Tests(unittest.TestCase):
             payload["snapshot"]="requests==2.32.3\nother==2.3"
             rows = client.post("/scan",json=payload).json()["rows"]
             self.assertEqual([r["current"] for r in rows if not r["unresolved"]],["2.32.3"])
+
+class NestedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_nested(self):
+        paths = [".venv/requirements.txt","PageProof/requirements.txt","PageProof/app.py","other.py"]
+        def mock(req):
+            if req.url.host=="api.github.com":
+                return httpx.Response(200,json={"tree":[{"path":p,"size":45,"type":"blob"} for p in paths]})
+            self.assertIn("/PageProof/HEAD/PageProof/",req.url.path)
+            return httpx.Response(200,text="pypdf==6.21.4\npython-dotenv==1.2.2" if req.url.path.endswith(".txt") else "import pypdf")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(mock)) as c:
+            _,body,files = await main.github(c,"srinidhikuchana/PageProof",[])
+            self.assertEqual(list(files),["app.py"])
+            self.assertEqual(len(main.parse(body,[])),2)
+            paths.append("second/requirements.txt")
+            with self.assertRaises(main.HTTPException):
+                await main.github(c,"srinidhikuchana/PageProof",[])

@@ -9,7 +9,7 @@ header{background:#10263b;color:white}nav,main{max-width:1180px;margin:auto;padd
 <main>
 <h1>Review your dependencies</h1><p>Find known advisories, follow imports and plan your next upgrade.</p>
 <form id="form"><input id="repo" aria-label="Public GitHub repository" placeholder="github.com/owner/repository" required><button class="primary">Scan repository</button><button id="upload" type="button">Upload files</button></form>
-<small>Public GitHub repositories with a root requirements.txt · Up to 40 packages</small>
+<small>Public GitHub repositories with requirements.txt at the root or in one project folder · Up to 40 packages</small>
 <details><summary>Optional · Add installed versions for security checks</summary>
 <p>In your project environment, run <code>python -m pip list --format=freeze</code>. Paste only the relevant package==version lines below and scan again. The text goes to this server. Leave out private names, URLs and secrets.</p>
 <textarea id="snapshot" rows="4" style="width:100%;padding:10px;margin-top:8px" aria-label="Installed versions" placeholder="package==version"></textarea></details>

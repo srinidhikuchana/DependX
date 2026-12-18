@@ -118,12 +118,24 @@ async def github(client, value, notes):
         raise HTTPException(422,"GitHub unavailable, rate limited or repository not public. Try uploading files.")
     tree = resp.json()
     base = f"https://raw.githubusercontent.com/{repo}/HEAD/"
-    manifest = next((x for x in tree["tree"] if x["path"]=="requirements.txt"),None)
-    if not manifest or manifest.get("size",99999)>50000:
-        raise HTTPException(422,"Root requirements.txt missing or larger than 50 KB.")
-    body = (await client.get(base+"requirements.txt")).raise_for_status().text
-    files = [x for x in tree["tree"] if x["type"]=="blob" and x["path"].endswith(".py")
-             and not set(x["path"].split("/")) & {"venv",".venv","node_modules","vendor","site-packages"}]
+    excluded = {"venv",".venv","node_modules","vendor","site-packages","__pycache__"}
+    entries = [x for x in tree["tree"] if x["type"]=="blob"
+               and not set(x["path"].split("/")) & excluded]
+    manifests = [x for x in entries if x["path"].split("/")[-1].lower()=="requirements.txt"]
+    if not manifests:
+        raise HTTPException(422,"No requirements.txt found in the available GitHub tree. Upload the project folder containing requirements.txt.")
+    manifests.sort(key=lambda x:(x["path"].count("/"),x["path"].split("/")[-1]!="requirements.txt",x["path"]))
+    manifest = manifests[0]
+    path = manifest["path"]
+    if len(manifests)>1 and "/" in path:
+        raise HTTPException(422,"Multiple projects found. Use Upload files and select the folder containing the desired file. Options include " + ", ".join(m["path"] for m in manifests[:5]))
+    if manifest.get("size",99999)>50000:
+        raise HTTPException(422,f"{path} exceeds 50 KB. Upload a smaller file.")
+    prefix = path.rpartition("/")[0]+"/" if "/" in path else ""
+    if prefix or len(manifests)>1:
+        notes.append(f"Scanning {path} and Python files under its folder only.")
+    body = (await client.get(base+quote(path))).raise_for_status().text.lstrip("\ufeff")
+    files = [x for x in entries if x["path"].startswith(prefix) and x["path"].endswith(".py")]
     chosen = [x["path"] for x in files if x.get("size",999999)<=60000][:60]
     if tree.get("truncated") or len(chosen)<len(files):
         notes.append("Partial repository coverage. Only the first 60 eligible Python files up to 60 KB are read.")
@@ -137,7 +149,7 @@ async def github(client, value, notes):
         notes.append(f"Skipped {path}")
         return path,None
     pairs = await asyncio.gather(*(fetch(f) for f in chosen))
-    return repo,body,{k:v for k,v in pairs if v is not None}
+    return repo,body,{k.removeprefix(prefix):v for k,v in pairs if v is not None}
 
 
 async def osv(client, pins):
