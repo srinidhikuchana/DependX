@@ -1,0 +1,4 @@
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+httpx[socks]==0.28.1
+packaging>=24.2,<27

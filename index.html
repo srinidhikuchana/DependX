@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DependX • Dependency review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#172738;font:15px/1.5 system-ui,sans-serif}
+header{background:#10263b;color:white}nav,main{max-width:1180px;margin:auto;padding:0 4%}nav,.flex{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}nav{height:70px}strong{font-size:22px;letter-spacing:-1px}strong span{color:#53e2b9}nav small{color:#bcd0da}button,input,select{font:inherit;border:1px solid #d6dfe6;padding:10px 15px;border-radius:9px;color:inherit;background:white;min-width:0}button{cursor:pointer;font-weight:600}button:hover{border-color:#008269}button:disabled{opacity:.55}button.primary{background:#00745e;color:white;border-color:#00745e}nav button{background:#203c54;border:0;font-size:13px}h1,h2,h3,p{margin:0}h1{font-size:clamp(28px,4vw,39px);letter-spacing:-1.6px}h2{font-size:22px;letter-spacing:-.6px}h3{font-size:15px;margin:18px 0 6px}main{padding-top:32px;padding-bottom:60px}p,small,.muted{color:#566979}form{margin:21px 0 9px;display:flex;gap:9px;flex-wrap:wrap}form input{flex:1;min-width:210px}small{font-size:13px}.tag{font:600 11px system-ui;letter-spacing:1px;color:#01654e;background:#d7f5e9;border-radius:5px;padding:5px 8px;display:inline-block}section,article,details{border:1px solid #dfe5eb;border-radius:14px;background:white;padding:20px;min-width:0}#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}article b{font-size:30px;display:block;letter-spacing:-1px}article:nth-child(2) b,.red{color:#b4303c}article:nth-child(3) b{color:#006b59}#grid{display:grid;grid-template-columns:1.22fr 1fr;gap:16px;align-items:start}#list{padding:0;overflow:hidden}.line{padding:15px 18px;border-bottom:1px solid #e7ebef}#list button{width:100%;border:0;border-bottom:1px solid #e7ebef;text-align:left;border-radius:0;display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:18px;overflow-wrap:anywhere}#list button.active,#list button:hover{background:#edf9f5;box-shadow:inset 4px 0 #00856b}#list small{font-weight:400}#report{margin-top:30px}#panel{overflow-wrap:anywhere}code{font-size:13px}aside{padding:12px;background:#f1f5f8;border-radius:9px;margin:8px 0}a{color:#006c59}details{margin-top:16px}summary{cursor:pointer;font-weight:600}ul{padding-left:20px}#status:not(:empty),.warn{background:#fff2d8;color:#754600;padding:10px 15px;border-radius:8px;margin-top:12px}#history button{margin:7px 6px 0 0;font-size:13px}#filter{font-size:13px;padding:7px}#panel p,details{font-size:14px}#local{margin:12px 0}#local input{max-width:100%}
+@media(max-width:800px){#grid{grid-template-columns:1fr}#stats{grid-template-columns:1fr 1fr}article{padding:13px}nav small{display:none}form input{flex-basis:100%}#list button{padding:14px}}
+</style></head><body>
+<header><nav><strong>◈ &nbsp;Depend<span>X</span></strong><small>Python dependency review</small><button id="demo">Load demo</button></nav></header>
+<main>
+<h1>Review your dependencies</h1><p>Find known advisories, follow imports and plan your next upgrade.</p>
+<form id="form"><input id="repo" aria-label="Public GitHub repository" placeholder="github.com/owner/repository" required><button class="primary">Scan repository</button><button id="upload" type="button">Upload files</button></form>
+<small>Public GitHub repositories with a root requirements.txt · Up to 40 exact pins</small>
+<section id="local" hidden><p>Select requirements.txt and optional .py files, or choose a project folder to preserve paths. Only selected Python files and the manifest go to this server. Package names and versions go to OSV and PyPI. Exclude sensitive files.</p>
+<h3>Choose files</h3><input id="files" type="file" multiple accept=".txt,.py"><h3>Or choose a folder</h3><input id="folder" type="file" webkitdirectory multiple><button id="run" class="primary">Scan files</button></section>
+<div role="status" id="status"></div>
+<div id="report" hidden><div class="flex"><div><span id="kind" class="tag"></span><h2 id="project"></h2><small id="time"></small></div><button id="save">↓ Export JSON</button></div>
+<div id="notes"></div><div id="stats"></div>
+<div id="grid"><section id="list"><div class="line flex"><b>Review queue</b><select id="filter" aria-label="Filter packages"><option>All packages</option><option>Advisories</option><option>Upgrades</option><option>Unknown OSV</option></select></div><div id="rows"></div></section><section id="panel"></section></div></div>
+<details><summary>How to interpret this report</summary><p>Priority is a heuristic out of 100. Known advisories add 50 plus 5 per ID (up to 20 extra). A newer version adds 10. For either finding, each reachable module adds 4 up to 20. Unknown OSV results appear first. This score does not measure exploitability or CVSS severity.</p><p>Paths show possible impact from static imports. Dynamic imports and unlisted dependencies may be missed. Compatibility checks compare one latest release at a time with pinned packages and server Python. Run simulate.py locally to resolve dependencies and test your project before merging.</p></details>
+<details><summary>Scan timeline · this tab</summary><div id="history"></div></details>
+</main><script>
+const $=id=>document.getElementById(id), esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+let report,historyItems=[],busy=false
+function show(r){
+ report=r;$('report').hidden=false;$('kind').textContent=r.demo?'DEMO · FICTIONAL DATA':'SCAN REPORT'
+ $('project').textContent=r.project;$('time').textContent=new Date(r.time).toLocaleString()+' · Python '+r.python+' · '+r.files+' source files'
+ $('notes').innerHTML=r.notes.length?'<div class="warn">'+r.notes.slice(0,8).map(esc).join('<br>')+(r.notes.length>8?' · See export for all warnings':'')+'</div>':''
+ const rows=r.rows
+ $('stats').innerHTML=[['Packages',rows.length],['Flagged packages',rows.filter(x=>x.alerts?.length).length],['Upgrades',rows.filter(x=>x.target).length],['OSV unknown',rows.filter(x=>!x.alerts).length]].map(([s,n])=>'<article><small>'+s+'</small><b>'+n+'</b></article>').join('')
+ $('filter').selectedIndex=0;list()
+}
+function list(){
+ const rows=report.rows.filter(x=>[true,x.alerts?.length,x.target,!x.alerts][$('filter').selectedIndex])
+ $('rows').replaceChildren();$('panel').textContent='No packages match this filter.'
+ rows.forEach((x,i)=>{
+ const b=document.createElement('button')
+ b.innerHTML='<span>'+esc(x.name)+'</span><span class="'+(x.alerts?.length?'red':'')+'">'+(x.score??'—')+' / 100</span><small>'+esc(x.current)+(x.target?' → '+esc(x.target):'')+' · '+(x.alerts?x.alerts.length+' alerts':'OSV unknown')+'</small><small>'+x.paths.length+' files</small>'
+ b.onclick=()=>{
+ document.querySelectorAll('#rows button').forEach(el=>el.classList.remove('active'));b.classList.add('active')
+ const links=ids=>ids===null?'Unavailable':ids.map(id=>report.demo?esc(id):'<a target="_blank" rel="noopener" href="https://osv.dev/vulnerability/'+encodeURIComponent(id)+'">'+esc(id)+'</a>').join(' · ')||'No matches returned'
+ $('panel').innerHTML='<span class="tag">'+esc(x.action.toUpperCase())+'</span><h2>'+esc(x.name)+'</h2><p>Declared pin '+esc(x.current)+' · Latest '+esc(x.latest||'unknown')+'</p><h3>Known advisories</h3>'+links(x.alerts)+'<h3>Blast radius · '+x.paths.length+' files</h3>'+(x.paths.map(path=>'<aside><code>'+path.map(esc).join(' → ')+'</code></aside>').join('')||'<p>No import path detected in the supplied files.</p>')+'<h3>Upgrade preview</h3>'+(x.target?'<p>Candidate '+esc(x.target)+' · '+links(x.candidateAlerts)+'</p>'+(x.issues.length?'<div class="warn">'+x.issues.map(esc).join('<br>')+'</div>':'<p>No conflict found among checked pins. Tests pending.</p>')+'<aside><code>python simulate.py . '+esc(x.name)+' '+esc(x.target)+'</code></aside><small>Run locally from a trusted project with the supplied Docker helper. No tests ran on this server.</small>':'<p>'+(x.latest?'No newer stable release identified.':'Registry metadata unavailable.')+'</p>')+(x.alternative?'<h3>Alternative to evaluate</h3><p>'+esc(x.alternative)+'</p>':'')
+ };$('rows').append(b);if(!i)b.click()
+ })
+}
+async function scan(data){
+ if(busy)return;busy=true;$('status').textContent='Checking dependencies and import paths…';$('report').hidden=true
+ try{
+ const response=await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ const r=await response.json();if(!response.ok)throw Error(r.detail||'Scan failed')
+ historyItems=[r,...historyItems].slice(0,6);$('history').replaceChildren()
+ historyItems.forEach(item=>{const b=document.createElement('button');b.textContent=item.project+' · '+new Date(item.time).toLocaleTimeString();b.onclick=()=>show(item);$('history').append(b)})
+ show(r);$('status').textContent=''
+ }catch(e){$('status').textContent=e.message}finally{busy=false}
+}
+$('filter').onchange=list;$('demo').onclick=()=>scan({demo:true})
+$('form').onsubmit=e=>{e.preventDefault();scan({repo:$('repo').value.trim().replace(/^github\.com\//,'')})}
+$('upload').onclick=()=>$('local').hidden=!$('local').hidden
+$('folder').onchange=()=>$('files').value='';$('files').onchange=()=>$('folder').value=''
+$('run').onclick=async()=>{
+ const files={},selected=[...$('folder').files,...$('files').files];let body
+ for(const f of selected){
+ const path=f.webkitRelativePath?f.webkitRelativePath.split('/').slice(1).join('/'):f.name
+ if(path.split('/').some(s=>['.venv','venv','vendor','.git','node_modules','site-packages'].includes(s)))continue
+ if(path==='requirements.txt')body=await f.text()
+ else if(path.endsWith('.py')){
+ if(f.size>60000||Object.keys(files).length>=60){$('status').textContent='Select up to 60 Python files, each under 60 KB.';return}
+ files[path]=await f.text()
+ }}
+ if(!body){$('status').textContent='Select a nonempty root requirements.txt.';return}
+ scan({body,files})
+}
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));a.download='dependx-'+(report.demo?'demo':'report')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+scan({demo:true})
+</script></body></html>
