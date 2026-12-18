@@ -28,7 +28,9 @@ alternatives = {"requests":"Consider HTTPX for async calls. Review timeouts and 
                 "urllib3":"Consider HTTPX if you want a higher-level client. Review retries."}
 
 
-def parse(body, notes):
+def parse(body, notes, ranges=None):
+    if ranges is None:
+        ranges = {}
     pins = {}
     for i, raw in enumerate(body.splitlines(), 1):
         line = raw.split("#")[0].strip()
@@ -38,20 +40,27 @@ def parse(body, notes):
             if len(line) > 500:
                 raise ValueError()
             req = Requirement(line)
-            spec, = req.specifier
-            if spec.operator != "==" or req.url:
+            specs = list(req.specifier)
+            if req.url:
                 raise ValueError()
             name = norm(req.name)
-            ver = str(Version(spec.version))
+            if len(specs)==1 and specs[0].operator=="==" and "*" not in specs[0].version:
+                ver = str(Version(specs[0].version))
+            else:
+                ver = None
+                if name in ranges:
+                    ranges[name] = str(SpecifierSet(",".join(filter(None,[ranges[name],str(req.specifier)]))))
+                else:
+                    ranges[name] = str(req.specifier)
             if name in pins and pins[name] != ver:
                 raise HTTPException(422, f"Conflicting pins for {name}. Use one environment.")
             pins[name] = ver
             if req.marker or req.extras:
                 notes.append(f"{name} checked as a base package regardless of extras or markers.")
         except ValueError:
-            notes.append(f"Line {i} skipped. Expected package==version.")
+            notes.append(f"Line {i} skipped. Unsupported requirement.")
     if not 1 <= len(pins) <= 40:
-        raise HTTPException(422,"Provide 1–40 exact pins, e.g. requests==2.31.0. Export a smaller pinned file if needed.")
+        raise HTTPException(422,"Provide 1–40 Python packages in requirements.txt.")
     return pins
 
 
@@ -184,8 +193,36 @@ def conflicts(name, target, info, installed, pins):
     return reasons
 
 
-async def analyze(client, project, body, files, notes, demo=False):
-    pins = parse(body,notes)
+async def analyze(client, project, body, files, notes, demo=False, snapshot=""):
+    ranges = {}
+    pins = parse(body,notes,ranges)
+    if not isinstance(snapshot,str) or len(snapshot)>100000:
+        raise HTTPException(422,"Paste up to 100 KB of exact versions.")
+    supplied = {}
+    for raw in snapshot.splitlines():
+        try:
+            req = Requirement(raw.strip())
+            spec, = req.specifier
+            name = norm(req.name)
+            if name not in pins or spec.operator!="==":
+                continue
+            version = str(Version(spec.version))
+            if name in supplied and supplied[name]!=version:
+                raise HTTPException(422,f"Multiple installed versions supplied for {name}.")
+            supplied[name] = version
+        except ValueError:
+            continue
+    for name,v in supplied.items():
+        if pins[name] and Version(v)!=Version(pins[name]):
+            raise HTTPException(422,f"{name} {v} differs from the repository pin. Check your environment.")
+        if name in ranges and not SpecifierSet(ranges[name]).contains(v,prereleases=True):
+            raise HTTPException(422,f"{name} {v} does not satisfy {ranges[name]}. Check your environment.")
+        pins[name] = v
+    exact = {p:v for p,v in pins.items() if v}
+    if len(exact)<len(pins):
+        notes.append("Version unknown for some packages. Import paths are available. Paste installed versions above and rescan for advisory and upgrade checks.")
+    if supplied:
+        notes.append(f"Matched {len(supplied)} installed versions from your input.")
     paths = impact(files,pins,notes)
     if not demo and os.getenv("DEPENDX_OFFLINE") == "1":
         notes.append("Offline mode. Registry and advisory data unavailable.")
@@ -199,15 +236,19 @@ async def analyze(client, project, body, files, notes, demo=False):
         installed = {p:{} for p in pins}
         installed["requests"]={"requires_dist":["urllib3<3"]}
     else:
-        alerts, latest, installed = await asyncio.gather(osv(client,pins),infos(dict.fromkeys(pins,"")),infos(pins))
-    upgrades = {p:m["version"] for p,m in latest.items() if m and Version(m["version"])>Version(pins[p])}
+        alerts, latest, installed = await asyncio.gather(osv(client,exact),infos(dict.fromkeys(pins,"")),infos(exact))
+    upgrades = {p:m["version"] for p,m in latest.items() if pins[p] and m and Version(m["version"])>Version(pins[p])}
     after = dict.fromkeys(upgrades,[]) if demo else await osv(client,upgrades)
     rows = []
     for p,v in pins.items():
-        ids = alerts[p]
+        ids = alerts.get(p)
         target = upgrades.get(p)
         issues = conflicts(p,target,latest[p],installed,pins) if target else []
         if target:
+            if len(exact)<len(pins):
+                issues.append("Other dependencies have unknown versions")
+            if p in ranges and not SpecifierSet(ranges[p]).contains(target):
+                issues.append("Outside declared version range")
             if after[p] is None:
                 issues.append("Candidate advisory check unavailable")
             elif after[p]:
@@ -216,10 +257,10 @@ async def analyze(client, project, body, files, notes, demo=False):
                 issues.append("Major version change requires review")
         score = None if ids is None else min(100,(50+min(20,len(ids)*5) if ids else 0)
                 +(10 if target else 0)+(min(20,len(paths[p])*4) if ids or target else 0))
-        action = ("Verify current advisories" if ids is None else
+        action = ("Supply installed version" if not v else "Verify current advisories" if ids is None else
                   "Review before upgrade" if issues else "Test upgrade" if target else
                   "Investigate advisories" if ids else "Check registry" if not latest[p] else "Monitor")
-        rows.append(dict(name=p,current=v,latest=latest[p]["version"] if latest[p] else None,
+        rows.append(dict(name=p,current=v or ranges.get(p) or "Unspecified",unresolved=not v,constraint=ranges.get(p),latest=latest[p]["version"] if latest[p] else None,
                          target=target,paths=paths[p],alerts=ids,candidateAlerts=after.get(p),
                          issues=issues,score=score,action=action,alternative=alternatives.get(p)))
     rows.sort(key=lambda r:101 if r["score"] is None else r["score"],reverse=True)
@@ -268,6 +309,6 @@ async def scan(request:Request):
                 if not isinstance(body,str) or len(body)>50000 or not isinstance(files,dict) or len(files)>60 or any(
                     not k.endswith(".py") or len(k)>300 or not isinstance(v,str) or len(v)>60000 for k,v in files.items()):
                     raise HTTPException(422,"Provide requirements.txt (50 KB max) and up to 60 small Python files.")
-            return await analyze(client,project,body,files,notes)
+            return await analyze(client,project,body,files,notes,snapshot=payload.get("snapshot",""))
     except (httpx.HTTPError,TimeoutError):
         raise HTTPException(503,"Network request failed or timed out. Retry with a smaller project.")

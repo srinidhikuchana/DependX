@@ -14,7 +14,7 @@ class Tests(unittest.TestCase):
 
     def test_pins(self):
         notes = []
-        self.assertEqual(main.parse("a>=1\nmy_pkg==1",notes),{"my-pkg":"1"})
+        self.assertEqual(main.parse("-r more.txt\nmy_pkg==1",notes),{"my-pkg":"1"})
         self.assertTrue(notes)
 
     def test_relative_cycle(self):
@@ -22,7 +22,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(paths["pyyaml"][-1],["pyyaml","pkg/b.py","pkg/a.py"])
 
     def test_rejection(self):
-        for data in ({"repo":"http://invalid.com/xx"},{"body":"a==1\na==2"},{"body":"a>=2"}):
+        for data in ({"repo":"http://invalid.com/xx"},{"body":"a==1\na==2"},{"body":"a>=2","snapshot":"a==1"}):
             self.assertEqual(TestClient(main.app).post("/scan",json=data).status_code,422)
 
     def test_sim(self):
@@ -60,3 +60,14 @@ class Tests(unittest.TestCase):
             self.assertEqual(len(calls),4)
             self.assertIn("--network=none",calls[2].args[0])
             self.assertEqual(calls[3].args[0][:3],["docker","volume","rm"])
+
+    def test_ranges(self):
+        payload = {"body":"streamlit>=1.32.0\nrequests>=2.31.0\nscikit-learn","files":{"app.py":"import streamlit, requests, sklearn"}}
+        with patch.dict("os.environ",{"DEPENDX_OFFLINE":"1"}):
+            client = TestClient(main.app)
+            rows = client.post("/scan",json=payload).json()["rows"]
+            self.assertEqual(len(rows),3)
+            self.assertTrue(all(r["unresolved"] and r["paths"] and r["score"] is None for r in rows))
+            payload["snapshot"]="requests==2.32.3\nother==2.3"
+            rows = client.post("/scan",json=payload).json()["rows"]
+            self.assertEqual([r["current"] for r in rows if not r["unresolved"]],["2.32.3"])

@@ -9,7 +9,10 @@ header{background:#10263b;color:white}nav,main{max-width:1180px;margin:auto;padd
 <main>
 <h1>Review your dependencies</h1><p>Find known advisories, follow imports and plan your next upgrade.</p>
 <form id="form"><input id="repo" aria-label="Public GitHub repository" placeholder="github.com/owner/repository" required><button class="primary">Scan repository</button><button id="upload" type="button">Upload files</button></form>
-<small>Public GitHub repositories with a root requirements.txt · Up to 40 exact pins</small>
+<small>Public GitHub repositories with a root requirements.txt · Up to 40 packages</small>
+<details><summary>Optional · Add installed versions for security checks</summary>
+<p>In your project environment, run <code>python -m pip list --format=freeze</code>. Paste only the relevant package==version lines below and scan again. The text goes to this server. Leave out private names, URLs and secrets.</p>
+<textarea id="snapshot" rows="4" style="width:100%;padding:10px;margin-top:8px" aria-label="Installed versions" placeholder="package==version"></textarea></details>
 <section id="local" hidden><p>Select requirements.txt and optional .py files, or choose a project folder to preserve paths. Only selected Python files and the manifest go to this server. Package names and versions go to OSV and PyPI. Exclude sensitive files.</p>
 <h3>Choose files</h3><input id="files" type="file" multiple accept=".txt,.py"><h3>Or choose a folder</h3><input id="folder" type="file" webkitdirectory multiple><button id="run" class="primary">Scan files</button></section>
 <div role="status" id="status"></div>
@@ -38,14 +41,14 @@ function list(){
  b.onclick=()=>{
  document.querySelectorAll('#rows button').forEach(el=>el.classList.remove('active'));b.classList.add('active')
  const links=ids=>ids===null?'Unavailable':ids.map(id=>report.demo?esc(id):'<a target="_blank" rel="noopener" href="https://osv.dev/vulnerability/'+encodeURIComponent(id)+'">'+esc(id)+'</a>').join(' · ')||'No matches returned'
- $('panel').innerHTML='<span class="tag">'+esc(x.action.toUpperCase())+'</span><h2>'+esc(x.name)+'</h2><p>Declared pin '+esc(x.current)+' · Latest '+esc(x.latest||'unknown')+'</p><h3>Known advisories</h3>'+links(x.alerts)+'<h3>Blast radius · '+x.paths.length+' files</h3>'+(x.paths.map(path=>'<aside><code>'+path.map(esc).join(' → ')+'</code></aside>').join('')||'<p>No import path detected in the supplied files.</p>')+'<h3>Upgrade preview</h3>'+(x.target?'<p>Candidate '+esc(x.target)+' · '+links(x.candidateAlerts)+'</p>'+(x.issues.length?'<div class="warn">'+x.issues.map(esc).join('<br>')+'</div>':'<p>No conflict found among checked pins. Tests pending.</p>')+'<aside><code>python simulate.py . '+esc(x.name)+' '+esc(x.target)+'</code></aside><small>Run locally from a trusted project with the supplied Docker helper. No tests ran on this server.</small>':'<p>'+(x.latest?'No newer stable release identified.':'Registry metadata unavailable.')+'</p>')+(x.alternative?'<h3>Alternative to evaluate</h3><p>'+esc(x.alternative)+'</p>':'')
+ $('panel').innerHTML='<span class="tag">'+esc(x.action.toUpperCase())+'</span><h2>'+esc(x.name)+'</h2><p>Version or range '+esc(x.current)+' · Latest '+esc(x.latest||'unknown')+'</p><h3>Known advisories</h3>'+(x.unresolved?'Installed version required':links(x.alerts))+'<h3>Blast radius · '+x.paths.length+' files</h3>'+(x.paths.map(path=>'<aside><code>'+path.map(esc).join(' → ')+'</code></aside>').join('')||'<p>No import path detected in the supplied files.</p>')+'<h3>Upgrade preview</h3>'+(x.target?'<p>Candidate '+esc(x.target)+' · '+links(x.candidateAlerts)+'</p>'+(x.issues.length?'<div class="warn">'+x.issues.map(esc).join('<br>')+'</div>':'<p>No conflict found among checked pins. Tests pending.</p>')+'<aside><code>python simulate.py . '+esc(x.name)+' '+esc(x.target)+'</code></aside><small>Run locally from a trusted project with the supplied Docker helper. No tests ran on this server.</small>':'<p>'+(x.unresolved?'Installed version needed to compare releases.':x.latest?'No newer stable release identified.':'Registry metadata unavailable.')+'</p>')+(x.alternative?'<h3>Alternative to evaluate</h3><p>'+esc(x.alternative)+'</p>':'')
  };$('rows').append(b);if(!i)b.click()
  })
 }
 async function scan(data){
  if(busy)return;busy=true;$('status').textContent='Checking dependencies and import paths…';$('report').hidden=true
  try{
- const response=await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ const response=await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,snapshot:data.demo?'':$('snapshot').value})})
  const r=await response.json();if(!response.ok)throw Error(r.detail||'Scan failed')
  historyItems=[r,...historyItems].slice(0,6);$('history').replaceChildren()
  historyItems.forEach(item=>{const b=document.createElement('button');b.textContent=item.project+' · '+new Date(item.time).toLocaleTimeString();b.onclick=()=>show(item);$('history').append(b)})
